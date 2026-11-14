@@ -2,6 +2,7 @@ import os
 import io
 import importlib.util
 from contextlib import redirect_stdout
+import numpy as np
 
 from reader import read_signal, find_file_ci
 from signal_model import Signal
@@ -11,10 +12,19 @@ from algorithm.multiplication import multiply_by_constant
 from algorithm.shifting import delay_or_advance
 from algorithm.folding import fold_signal
 from algorithm.quantization import quantize_signal
+from algorithm.moving_average import moving_average
+from algorithm.sharpening import first_derivative, second_derivative
+from algorithm.convolution import convolve_signals
 
 TASK_SUBPATH = ("tasks", "Lab 1", "Task 1 testcases and testing functions")
 TEST_SCRIPT = "DSP Task TEST functions.py"
 
+LAB5_MA_DIR = "Moving Average testcases"
+LAB5_DERIV_DIR = "Derivative testcases"
+LAB5_CONV_DIR = "Convolution testcases"
+
+COMPARE_FUNC_NAMES = ("SignalSamplesAreEqual", "Compare_Signals", "SignalCompare")
+LAB5_TOL = 0.01
 
 def _error(name, message):
     return [{"name": name, "passed": False, "message": message,
@@ -231,11 +241,144 @@ def run_lab3_tests():
 
     return results
 
+def _load_compare_func():
+    """Reuse the compare function from the earlier tasks (Lab 1 test script).
+    Returns a callable (expected_file, indices, samples) or None if not found."""
+    task_dir = get_task_dir()
+    script = find_file_ci(task_dir, TEST_SCRIPT) if task_dir else None
+    if not script:
+        return None
+    orig_dir = os.getcwd()
+    try:
+        os.chdir(task_dir)
+        spec = importlib.util.spec_from_file_location("lab5_compare_funcs", script)
+        mod = importlib.util.module_from_spec(spec)
+        mod.__dict__["indicies"] = []
+        mod.__dict__["samples"] = []
+        with redirect_stdout(io.StringIO()):
+            spec.loader.exec_module(mod)
+        for fname in COMPARE_FUNC_NAMES:
+            func = getattr(mod, fname, None)
+            if callable(func):
+                return func
+    except Exception:
+        pass
+    finally:
+        os.chdir(orig_dir)
+    return None
+
+
+def _local_compare(expected_path, res):
+    """Fallback when no compare function is available: length + indices + values."""
+    exp = Signal(*read_signal(expected_path))
+    if exp.n_samples != res.n_samples:
+        return False, f"Length mismatch: got {res.n_samples}, expected {exp.n_samples}"
+    if not np.array_equal(exp.indices, res.indices):
+        return False, "Index mismatch"
+    diff = np.abs(exp.samples - res.samples)
+    if np.any(diff > LAB5_TOL):
+        i = int(np.argmax(diff))
+        return False, (f"Value mismatch at n={int(res.indices[i])}: "
+                       f"got {res.samples[i]:.4f}, expected {exp.samples[i]:.4f}")
+    return True, "Test case passed successfully"
+
+
+def _compare_result(compare_func, expected_path, res):
+    if compare_func is not None:
+        try:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                compare_func(expected_path, res.indices.tolist(), res.samples.tolist())
+            out = buf.getvalue().strip()
+            if out:
+                return "passed successfully" in out.lower(), out
+        except Exception:
+            pass
+    return _local_compare(expected_path, res)
+
+
+def run_lab5_tests():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    lab5_dir = os.path.join(base_dir, "tasks", "Lab 5")
+    if not os.path.isdir(lab5_dir):
+        return _error("Environment", "Lab 5 directory not found.")
+
+    # test cases live in tasks/Lab 5/testcases/<sub-task folder>
+    cases_dir = os.path.join(lab5_dir, "testcases")
+    if not os.path.isdir(cases_dir):
+        cases_dir = lab5_dir
+
+    ma_dir = os.path.join(cases_dir, LAB5_MA_DIR)
+    dv_dir = os.path.join(cases_dir, LAB5_DERIV_DIR)
+    cv_dir = os.path.join(cases_dir, LAB5_CONV_DIR)
+    compare_func = _load_compare_func()
+
+    def read(folder, fname, name, alias):
+        path = find_file_ci(folder, fname)
+        if not path:
+            raise FileNotFoundError(f"{fname} not found")
+        return Signal(*read_signal(path), name=name, alias=alias)
+
+    def expected(folder, fname):
+        path = find_file_ci(folder, fname)
+        if not path:
+            raise FileNotFoundError(f"{fname} not found")
+        return path
+
+    # (name, folder, input1, input2, expected file, calc function)
+    # "Signal2" in the name makes the GUI also plot s2 (same rule as Lab 1).
+    tests = [
+        ("Moving Average (window = 3 -> MovingAvg_out1.txt)", ma_dir,
+         "MovingAvg_input.txt", None, "MovingAvg_out1.txt",
+         lambda a, b: moving_average(a, 3)),
+        ("Moving Average (window = 5 -> MovingAvg_out2.txt)", ma_dir,
+         "MovingAvg_input.txt", None, "MovingAvg_out2.txt",
+         lambda a, b: moving_average(a, 5)),
+        ("First Derivative (-> 1st_derivative_out.txt)", dv_dir,
+         "Derivative_input.txt", None, "1st_derivative_out.txt",
+         lambda a, b: first_derivative(a)),
+        ("Second Derivative (-> 2nd_derivative_out.txt)", dv_dir,
+         "Derivative_input.txt", None, "2nd_derivative_out.txt",
+         lambda a, b: second_derivative(a)),
+        ("Convolution (Signal1 * Signal2 -> Conv_output.txt)", cv_dir,
+         "Signal 1.txt", "Signal 2.txt", "Conv_output.txt",
+         lambda a, b: convolve_signals(a, b)),
+    ]
+
+    results = []
+    for test_name, folder, f1, f2, f_exp, calc_func in tests:
+        s1 = s2 = None
+        try:
+            s1 = read(folder, f1, "Signal1" if f2 else "Input", "X")
+            s2 = read(folder, f2, "Signal2", "Y") if f2 else None
+            res_signal = calc_func(s1, s2)
+            passed, msg = _compare_result(compare_func, expected(folder, f_exp), res_signal)
+            results.append({
+                "name": test_name,
+                "passed": passed,
+                "message": msg,
+                "result_signal": res_signal,
+                "s1": s1,
+                "s2": s2,
+            })
+        except Exception as e:
+            results.append({
+                "name": test_name,
+                "passed": False,
+                "message": f"Error: {e}",
+                "result_signal": None,
+                "s1": s1,
+                "s2": s2,
+            })
+    return results
+
 
 def run_all_lab_tests(lab="all"):
     if lab == "lab1":
         return run_lab1_tests()
     elif lab == "lab3":
         return run_lab3_tests()
-    return run_lab1_tests() + run_lab3_tests()
-
+    elif lab == "lab5":
+        return run_lab5_tests()
+    return run_lab1_tests() + run_lab3_tests() + run_lab5_tests()
+
