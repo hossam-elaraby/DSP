@@ -1825,6 +1825,9 @@ from algorithm import (
 from algorithm.convolution import ALGORITHM as CONVOLUTION_ALGO
 from algorithm.sharpening import FIRST_DERIVATIVE_ALGO, SECOND_DERIVATIVE_ALGO
 from algorithm.moving_average import ALGORITHM as MOVING_AVG_ALGO
+from algorithm.fourier import (
+    FourierSpectrum, compute_dft, compute_idft, read_amplitude_phase_file
+)
 from test_runner import run_all_lab_tests, run_lab1_tests, run_lab3_tests
 
 
@@ -2175,6 +2178,55 @@ class SignalCanvas(FigureCanvas):
         self.draw()
 
 
+class FourierCanvas(FigureCanvas):
+    def __init__(self, parent=None):
+        self.fig = Figure(figsize=(8, 5), dpi=100, facecolor="#ffffff")
+        self.amplitude_ax, self.phase_ax = self.fig.subplots(2, 1, sharex=True)
+        super().__init__(self.fig)
+        self.setParent(parent)
+        self.setMinimumHeight(300)
+        self.plot_spectrum(None)
+
+    def plot_spectrum(self, spectrum: Optional[FourierSpectrum]):
+        self.amplitude_ax.clear()
+        self.phase_ax.clear()
+        for ax in (self.amplitude_ax, self.phase_ax):
+            ax.set_facecolor("#ffffff")
+            ax.grid(True, color="#e2e8f0", linewidth=0.8)
+            ax.tick_params(colors="#475569", labelsize=9)
+
+        if spectrum is None:
+            self.amplitude_ax.text(
+                0.5, 0.5, "Compute or load a spectrum to display it.",
+                ha="center", va="center", transform=self.amplitude_ax.transAxes,
+                color="#64748b"
+            )
+        else:
+            amp_marker, amp_stems, _ = self.amplitude_ax.stem(
+                spectrum.frequencies, spectrum.amplitudes,
+                basefmt=" ", markerfmt="o"
+            )
+            amp_marker.set_color("#2563eb")
+            amp_stems.set_color("#2563eb")
+            phase_marker, phase_stems, _ = self.phase_ax.stem(
+                spectrum.frequencies, spectrum.phases,
+                basefmt=" ", markerfmt="o"
+            )
+            phase_marker.set_color("#ea580c")
+            phase_stems.set_color("#ea580c")
+        self.amplitude_ax.set_ylabel("Amplitude", fontweight="bold")
+        self.amplitude_ax.set_title(
+            "Frequency-domain spectrum", color="#0f172a", fontweight="bold"
+        )
+        self.phase_ax.set_ylabel("Phase (rad)", fontweight="bold")
+        self.phase_ax.set_xlabel("Frequency (Hz)", fontweight="bold")
+        for ax in (self.amplitude_ax, self.phase_ax):
+            for spine in ax.spines.values():
+                spine.set_color("#cbd5e1")
+        self.fig.tight_layout(pad=1.5)
+        self.draw()
+
+
 
 class GenerateSignalDialog(QDialog):
     def __init__(self, kind, parent=None):
@@ -2339,6 +2391,7 @@ class DSPMainWindow(QMainWindow):
         self.result_signal: Optional[Signal] = None
         self.show_result: bool = True
         self.active_signal_name: Optional[str] = None
+        self.fourier_spectrum: Optional[FourierSpectrum] = None
 
         self.registered_algorithms: List[DSPAlgorithm] = collect_algorithms()
         self.signal_widgets: Dict[str, dict] = {}
@@ -2376,6 +2429,9 @@ class DSPMainWindow(QMainWindow):
 
         studio_tab = self._create_studio_tab()
         self.tabs.addTab(studio_tab, "Main")
+
+        fourier_tab = self._create_fourier_tab()
+        self.tabs.addTab(fourier_tab, "Fourier")
 
         test_tab = self._create_test_tab()
         self.tabs.addTab(test_tab, "Test")
@@ -2435,6 +2491,78 @@ class DSPMainWindow(QMainWindow):
         self.main_splitter.setStretchFactor(1, 40)
 
         layout.addWidget(self.main_splitter)
+        return container
+
+    def _create_fourier_tab(self) -> QWidget:
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(10)
+
+        controls = QFrame()
+        controls.setProperty("class", "CardWidget")
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(14, 12, 14, 12)
+        controls_layout.setSpacing(8)
+
+        title = QLabel("Fourier Analysis")
+        title.setProperty("class", "CardHeader")
+        controls_layout.addWidget(title)
+
+        signal_row = QHBoxLayout()
+        signal_row.addWidget(QLabel("Input signal:"))
+        self.combo_fourier_signal = QComboBox()
+        signal_row.addWidget(self.combo_fourier_signal, stretch=1)
+
+        signal_row.addWidget(QLabel("Sampling frequency (Hz):"))
+        self.spin_fourier_fs = QDoubleSpinBox()
+        self.spin_fourier_fs.setDecimals(6)
+        self.spin_fourier_fs.setRange(0.000001, 1_000_000_000_000.0)
+        self.spin_fourier_fs.setValue(1.0)
+        self.spin_fourier_fs.setFixedWidth(130)
+        signal_row.addWidget(self.spin_fourier_fs)
+        self.combo_fourier_signal.currentIndexChanged.connect(
+            self._on_fourier_signal_changed
+        )
+        controls_layout.addLayout(signal_row)
+
+        actions_row = QHBoxLayout()
+        actions_row.addStretch()
+        self.btn_fourier_dft = QPushButton("Compute DFT")
+        self.btn_fourier_dft.setObjectName("PrimaryButton")
+        self.btn_fourier_dft.clicked.connect(self._on_fourier_dft_clicked)
+        actions_row.addWidget(self.btn_fourier_dft)
+
+        self.btn_fourier_load_spectrum = QPushButton("Load Amplitude/Phase File")
+        self.btn_fourier_load_spectrum.setToolTip(
+            "Load one amplitude/phase-radians pair per row; the sampling "
+            "frequency above sets the frequency axis."
+        )
+        self.btn_fourier_load_spectrum.clicked.connect(
+            self._on_fourier_load_spectrum_clicked
+        )
+        actions_row.addWidget(self.btn_fourier_load_spectrum)
+
+        self.btn_fourier_idft = QPushButton("Reconstruct with IDFT")
+        self.btn_fourier_idft.clicked.connect(self._on_fourier_idft_clicked)
+        actions_row.addWidget(self.btn_fourier_idft)
+        actions_row.addStretch()
+        controls_layout.addLayout(actions_row)
+        layout.addWidget(controls)
+
+        chart_card = QFrame()
+        chart_card.setProperty("class", "CardWidget")
+        chart_layout = QVBoxLayout(chart_card)
+        chart_layout.setContentsMargins(10, 8, 10, 8)
+        self.fourier_canvas = FourierCanvas(self)
+        chart_layout.addWidget(self.fourier_canvas)
+        layout.addWidget(chart_card, stretch=1)
+
+        self.lbl_fourier_status = QLabel(
+            "Select a signal and enter its sampling frequency to compute the DFT."
+        )
+        self.lbl_fourier_status.setObjectName("StatusBadge")
+        layout.addWidget(self.lbl_fourier_status)
         return container
 
     def _create_visualization_card(self) -> QWidget:
@@ -2754,7 +2882,9 @@ class DSPMainWindow(QMainWindow):
         suite_row.addStretch()
 
         self.combo_test_suite = QComboBox()
-        self.combo_test_suite.addItems(["All Labs (Labs 1,3 & 5)", "Lab 1", "Lab 3", "Lab 5"])
+        self.combo_test_suite.addItems(
+            ["All Labs (Labs 1,3,5 & 6)", "Lab 1", "Lab 3", "Lab 5", "Lab 6"]
+        )
         suite_row.addWidget(self.combo_test_suite)
         left_layout.addLayout(suite_row)
 
@@ -2813,6 +2943,8 @@ class DSPMainWindow(QMainWindow):
             suite = "lab3"
         elif "Lab 5" in sel and "All" not in sel:
             suite = "lab5"
+        elif "Lab 6" in sel and "All" not in sel:
+            suite = "lab6"
         else:
             suite = "all"
 
@@ -3101,6 +3233,7 @@ class DSPMainWindow(QMainWindow):
             self.combo_add_signal.addItem(f"{sig.name} ({sig.alias})", sig)
         if len(self.signals) >= 2:
             self.combo_sig_b.setCurrentIndex(1)
+        self._update_fourier_signal_choices()
 
         for i in range(self.list_addition_signals.count() - 1, -1, -1):
             item = self.list_addition_signals.item(i)
@@ -3123,6 +3256,33 @@ class DSPMainWindow(QMainWindow):
                 self.lbl_active_signal.setText("Target Signal: None")
         else:
             self._set_active_signal(self.active_signal_name)
+
+    def _update_fourier_signal_choices(self):
+        if not hasattr(self, "combo_fourier_signal"):
+            return
+        previous = self.combo_fourier_signal.currentData()
+        previous_name = previous.name if previous is not None else None
+        choices = list(self.signals)
+        if self.result_signal is not None and not any(
+            signal is self.result_signal for signal in choices
+        ):
+            choices.append(self.result_signal)
+
+        self.combo_fourier_signal.clear()
+        for signal in choices:
+            self.combo_fourier_signal.addItem(
+                f"{signal.name} ({signal.alias})", signal
+            )
+        if previous_name:
+            index = self.combo_fourier_signal.findText(
+                next(
+                    (f"{signal.name} ({signal.alias})" for signal in choices
+                     if signal.name == previous_name),
+                    ""
+                )
+            )
+            if index >= 0:
+                self.combo_fourier_signal.setCurrentIndex(index)
 
     def _create_signal_row(self, name: str, alias: str, color: str, is_result: bool, was_checked: bool) -> QFrame:
         frame = QFrame()
@@ -3414,6 +3574,90 @@ class DSPMainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Operation Error", str(e))
             self.lbl_status_badge.setText(f"Error: {e}")
+
+    def _on_fourier_dft_clicked(self):
+        signal = self.combo_fourier_signal.currentData()
+        if signal is None:
+            QMessageBox.warning(self, "No Input Signal", "Load or generate a signal first.")
+            return
+        try:
+            sampling_frequency = self.spin_fourier_fs.value()
+            self.fourier_spectrum = compute_dft(
+                signal, sampling_frequency
+            )
+            signal.fs = self.fourier_spectrum.sampling_frequency
+            self._update_views()
+            self.fourier_canvas.plot_spectrum(self.fourier_spectrum)
+            self.lbl_fourier_status.setText(
+                f"DFT computed for '{signal.name}' "
+                f"({signal.n_samples} samples, "
+                f"{self.fourier_spectrum.sampling_frequency:g} Hz)."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "DFT Error", str(exc))
+            self.lbl_fourier_status.setText(f"DFT error: {exc}")
+
+    def _on_fourier_signal_changed(self, index):
+        signal = self.combo_fourier_signal.currentData()
+        if signal is not None and signal.fs:
+            self.spin_fourier_fs.setValue(signal.fs)
+
+    def _on_fourier_load_spectrum_clicked(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Amplitude/Phase Spectrum",
+            "",
+            "Text Files (*.txt);;All Files (*)"
+        )
+        if not file_path:
+            return
+        try:
+            self.fourier_spectrum = read_amplitude_phase_file(
+                file_path, self.spin_fourier_fs.value()
+            )
+            self.fourier_canvas.plot_spectrum(self.fourier_spectrum)
+            self.lbl_fourier_status.setText(
+                f"Loaded {self.fourier_spectrum.coefficients.size} "
+                f"amplitude/phase pairs from '{os.path.basename(file_path)}'."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Spectrum Load Error", str(exc))
+            self.lbl_fourier_status.setText(f"Spectrum load error: {exc}")
+
+    def _on_fourier_idft_clicked(self):
+        if self.fourier_spectrum is None:
+            QMessageBox.warning(
+                self, "No Fourier Spectrum",
+                "Compute a DFT or load an amplitude/phase file first."
+            )
+            return
+        try:
+            base_name = "IDFT Reconstructed"
+            existing_names = {signal.name for signal in self.signals}
+            result_name = base_name
+            suffix = 2
+            while result_name in existing_names:
+                result_name = f"{base_name} ({suffix})"
+                suffix += 1
+            self.result_signal = compute_idft(
+                self.fourier_spectrum, name=result_name
+            )
+            self.show_result = True
+            self.active_signal_name = self.result_signal.name
+            self.current_operation_name = "IDFT reconstruction"
+            self.procedural_steps = [
+                f"Reconstructed {self.result_signal.n_samples} samples by IDFT."
+            ]
+            self._rebuild_signals_ui()
+            self._update_views()
+            self.lbl_fourier_status.setText(
+                f"Reconstructed '{self.result_signal.name}' "
+                f"({self.result_signal.n_samples} samples)."
+            )
+            self.tabs.setCurrentIndex(0)
+        except Exception as exc:
+            QMessageBox.critical(self, "IDFT Error", str(exc))
+            self.lbl_fourier_status.setText(f"IDFT error: {exc}")
 
     def _on_load_signal_clicked(self):
         file_path, _ = QFileDialog.getOpenFileName(

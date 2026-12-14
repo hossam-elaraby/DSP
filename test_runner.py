@@ -15,6 +15,7 @@ from algorithm.quantization import quantize_signal
 from algorithm.moving_average import moving_average
 from algorithm.sharpening import first_derivative, second_derivative
 from algorithm.convolution import convolve_signals
+from algorithm.fourier import compute_dft, compute_idft, read_amplitude_phase_file
 
 TASK_SUBPATH = ("tasks", "Lab 1", "Task 1 testcases and testing functions")
 TEST_SCRIPT = "DSP Task TEST functions.py"
@@ -373,6 +374,153 @@ def run_lab5_tests():
     return results
 
 
+def run_lab6_tests():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    cases_dir = os.path.join(base_dir, "tasks", "Lab 6", "Test Cases")
+    dft_dir = os.path.join(cases_dir, "DFT")
+    idft_dir = os.path.join(cases_dir, "IDFT")
+    input_dft = find_file_ci(dft_dir, "input_Signal_DFT.txt")
+    expected_dft = find_file_ci(dft_dir, "Output_Signal_DFT_A,Phase.txt")
+    input_idft = find_file_ci(idft_dir, "Input_Signal_IDFT_A,Phase.txt")
+    compare_script = find_file_ci(cases_dir, "signalcompare.py")
+    if not all((input_dft, expected_dft, input_idft)):
+        return _error("Lab 6 Files", "One or more DFT/IDFT testcase files are missing.")
+
+    compare_module = None
+    if compare_script:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "lab6_signalcompare", compare_script
+            )
+            compare_module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(compare_module)
+        except Exception as exc:
+            compare_module = None
+            compare_error = f"Could not load signalcompare.py: {exc}"
+        else:
+            compare_error = ""
+    else:
+        compare_error = "signalcompare.py not found; used numeric tolerance checks."
+
+    sampling_frequency = 8.0
+    results = []
+    try:
+        source = Signal(*read_signal(input_dft), name="DFT Input", alias="X")
+        source.fs = sampling_frequency
+        spectrum = compute_dft(source, sampling_frequency)
+        expected_spectrum = read_amplitude_phase_file(
+            expected_dft, sampling_frequency
+        )
+        amplitude_close = (
+            spectrum.coefficients.size == expected_spectrum.coefficients.size
+            and np.allclose(
+                spectrum.amplitudes, expected_spectrum.amplitudes,
+                atol=0.001, rtol=0.0
+            )
+        )
+        phase_close = (
+            spectrum.coefficients.size == expected_spectrum.coefficients.size
+            and np.allclose(
+                spectrum.phases, expected_spectrum.phases,
+                atol=0.001, rtol=0.0
+            )
+        )
+        amplitude_helper_passed = None
+        phase_helper_passed = None
+        if compare_module is not None:
+            amplitude_helper = getattr(
+                compare_module, "SignalComapreAmplitude", None
+            )
+            phase_helper = getattr(
+                compare_module, "SignalComaprePhaseShift", None
+            )
+            if callable(amplitude_helper):
+                amplitude_helper_passed = bool(amplitude_helper(
+                    expected_spectrum.amplitudes.tolist(),
+                    spectrum.amplitudes.tolist()
+                ))
+            if callable(phase_helper):
+                phase_helper_passed = bool(phase_helper(
+                    expected_spectrum.phases.tolist(),
+                    spectrum.phases.tolist()
+                ))
+
+        dft_passed = amplitude_close and phase_close
+        dft_message = (
+            "DFT amplitude and phase match the testcase within 0.001."
+            if dft_passed else
+            "DFT amplitude or phase differs from the testcase by more than 0.001."
+        )
+        if amplitude_helper_passed is False and amplitude_close:
+            dft_message += (
+                " signalcompare.py rejected amplitude rounding because it also "
+                "requires exact float equality."
+            )
+        elif compare_error:
+            dft_message += f" {compare_error}"
+        if phase_helper_passed is False and phase_close:
+            dft_message += " The provided phase helper uses rounded comparisons."
+        results.append({
+            "name": "Lab 6 - DFT amplitude and phase",
+            "passed": dft_passed,
+            "message": dft_message,
+            "result_signal": None,
+            "s1": source,
+            "s2": None,
+        })
+    except Exception as exc:
+        results.append({
+            "name": "Lab 6 - DFT amplitude and phase",
+            "passed": False,
+            "message": f"Error: {exc}",
+            "result_signal": None,
+            "s1": None,
+            "s2": None,
+        })
+
+    try:
+        expected_signal = Signal(
+            *read_signal(input_dft), name="IDFT Expected", alias="X"
+        )
+        expected_signal.fs = sampling_frequency
+        idft_spectrum = read_amplitude_phase_file(
+            input_idft, sampling_frequency
+        )
+        reconstructed = compute_idft(idft_spectrum)
+        idft_passed = (
+            expected_signal.n_samples == reconstructed.n_samples
+            and np.allclose(
+                expected_signal.samples, reconstructed.samples,
+                atol=0.001, rtol=0.0
+            )
+        )
+        message = (
+            "IDFT reconstruction matches the input signal within 0.001."
+            if idft_passed else
+            "IDFT reconstruction differs from the input signal by more than 0.001."
+        )
+        if compare_error:
+            message += f" {compare_error}"
+        results.append({
+            "name": "Lab 6 - IDFT reconstruction",
+            "passed": idft_passed,
+            "message": message,
+            "result_signal": reconstructed,
+            "s1": expected_signal,
+            "s2": None,
+        })
+    except Exception as exc:
+        results.append({
+            "name": "Lab 6 - IDFT reconstruction",
+            "passed": False,
+            "message": f"Error: {exc}",
+            "result_signal": None,
+            "s1": None,
+            "s2": None,
+        })
+    return results
+
+
 def run_all_lab_tests(lab="all"):
     if lab == "lab1":
         return run_lab1_tests()
@@ -380,5 +528,10 @@ def run_all_lab_tests(lab="all"):
         return run_lab3_tests()
     elif lab == "lab5":
         return run_lab5_tests()
-    return run_lab1_tests() + run_lab3_tests() + run_lab5_tests()
+    elif lab == "lab6":
+        return run_lab6_tests()
+    return (
+        run_lab1_tests() + run_lab3_tests() + run_lab5_tests()
+        + run_lab6_tests()
+    )
 
