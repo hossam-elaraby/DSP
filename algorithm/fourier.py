@@ -22,20 +22,24 @@ def fourier_transform(values, inverse=False):
 
 def compute_dft(signal, sampling_frequency):
     coefficients = fourier_transform(signal.samples)
-    return FourierSpectrum(coefficients, sampling_frequency)
+    return FourierSpectrum(
+        coefficients,
+        sampling_frequency,
+        indices=signal.indices
+    )
 
 
 def compute_idft(spectrum, name="IDFT Reconstructed", alias="R"):
     values = fourier_transform(spectrum.coefficients, inverse=True)
+
     return Signal(
-        indices=np.arange(values.size, dtype=int).tolist(),
+        indices=spectrum.indices.tolist(),
         samples=values.real.tolist(),
         name=name,
         alias=alias,
         fs=spectrum.sampling_frequency
     )
-
-
+    
 def read_amplitude_phase_file(file_path, sampling_frequency):
     coefficients = []
 
