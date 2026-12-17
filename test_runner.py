@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+from fractions import Fraction
 import io
 import importlib.util
 from contextlib import redirect_stdout
@@ -16,6 +18,8 @@ from algorithm.moving_average import moving_average
 from algorithm.sharpening import first_derivative, second_derivative
 from algorithm.convolution import convolve_signals
 from algorithm.fourier import compute_dft, compute_idft, read_amplitude_phase_file
+from algorithm.filtering import design_fir, direct_filtering, fast_filtering
+from algorithm.correlation import direct_correlation, time_delay, read_template, classify_from_folders
 
 TASK_SUBPATH = ("tasks", "Lab 1", "Task 1 testcases and testing functions")
 TEST_SCRIPT = "DSP Task TEST functions.py"
@@ -521,17 +525,146 @@ def run_lab6_tests():
     return results
 
 
-def run_all_lab_tests(lab="all"):
-    if lab == "lab1":
-        return run_lab1_tests()
-    elif lab == "lab3":
-        return run_lab3_tests()
-    elif lab == "lab5":
-        return run_lab5_tests()
-    elif lab == "lab6":
-        return run_lab6_tests()
-    return (
-        run_lab1_tests() + run_lab3_tests() + run_lab5_tests()
-        + run_lab6_tests()
-    )
+TASKS_DIR = Path(__file__).resolve().parent / 'tasks'
+CORRELATION_DIR = TASKS_DIR / 'Lab 7' / 'Correlation Task Files'
+FIR_DIR = TASKS_DIR / 'Lab 8' / 'FIR test cases'
 
+
+def _fixture_signal(path, alias='X'):
+    return Signal(*read_signal(path), name=Path(path).stem, alias=alias)
+
+
+def _test_result(name, passed, message, result=None, s1=None, s2=None):
+    return dict(name=name, passed=bool(passed), message=message,
+                result_signal=result, s1=s1, s2=s2)
+
+
+def _compare_fixture(name, actual, expected_path, s1=None, s2=None):
+    expected = _fixture_signal(expected_path, 'E')
+    if actual.n_samples != expected.n_samples:
+        passed = False
+        message = f'Length mismatch: {actual.n_samples} vs {expected.n_samples}'
+    elif not np.array_equal(actual.indices, expected.indices):
+        passed = False
+        message = 'Sample indices differ.'
+    else:
+        error = float(np.max(np.abs(actual.samples - expected.samples)))
+        passed = error < 0.01
+        message = f'{Path(expected_path).name}: max absolute error {error:.8g}; tolerance < 0.01.'
+    return _test_result(name, passed, message, actual, s1, s2)
+
+
+def _run_case(name, func):
+    try:
+        return func()
+    except Exception as exc:
+        return _test_result(name, False, f'Error: {exc}')
+
+
+def run_correlation_tests():
+    def correlation_case():
+        folder = CORRELATION_DIR / 'Point1 Correlation'
+        a = _fixture_signal(folder / 'Corr_input signal1.txt', 'X')
+        b = _fixture_signal(folder / 'Corr_input signal2.txt', 'Y')
+        result = direct_correlation(a, b)
+        return _compare_fixture('Correlation - Direct normalized', result, folder / 'CorrOutput.txt', a, b)
+
+    def delay_case():
+        folder = CORRELATION_DIR / 'Point2 Time analysis'
+        a = _fixture_signal(folder / 'TD_input signal1.txt', 'X')
+        b = _fixture_signal(folder / 'TD_input signal2.txt', 'Y')
+        spec = [line.split('=', 1)[1].strip() for line in (folder / 'Fs and expected output.txt').read_text().splitlines() if '=' in line]
+        fs, expected = float(spec[0]), float(Fraction(spec[1]))
+        result = time_delay(a, b, fs)
+        passed = np.isclose(result.delay_seconds, expected, atol=1e-12, rtol=0)
+        message = f'Fs={fs:g} Hz; peak lag={result.peak_index}; delay={result.delay_seconds:g} s; expected={expected:g} s.'
+        return _test_result('Correlation - Time delay', passed, message, result, a, b)
+
+    def classification_case(filename):
+        folder = CORRELATION_DIR / 'point3 Files'
+        target = read_template(folder / 'Test Signals' / filename)
+        folders = [folder / 'Class 1', folder / 'Class 2']
+        scores = []
+        for class_folder in folders:
+            maxima = []
+            for path in sorted(class_folder.glob('*.txt')):
+                template = np.loadtxt(path)
+                x = np.asarray(target.samples)
+                norm = np.linalg.norm(x) * np.linalg.norm(template)
+                maxima.append(max(np.dot(x, np.roll(template, -k)) / norm for k in range(len(x))))
+            scores.append(float(np.mean(maxima)))
+        expected = 'Class A' if scores[0] > scores[1] else 'Class B' if scores[1] > scores[0] else 'Tie'
+        label, a, b = classify_from_folders(target, *folders)
+        passed = label == expected and np.allclose([a, b], scores, atol=1e-12, rtol=0)
+        movement = {'Class A': 'Class 1 / down', 'Class B': 'Class 2 / up', 'Tie': 'Tie'}
+        message = f'{movement[label]}; A={a:.9f}, B={b:.9f}; reference={movement[expected]} (independent correlation calculation; no official label supplied).'
+        return _test_result(f'Correlation - Classification {filename}', passed, message, s1=target)
+
+    results = [_run_case('Correlation - Direct normalized', correlation_case),
+               _run_case('Correlation - Time delay', delay_case)]
+    for filename in ('Test1.txt', 'Test2.txt'):
+        results.append(_run_case(f'Correlation - Classification {filename}', lambda filename=filename: classification_case(filename)))
+    return results
+
+
+def _fir_spec(path):
+    spec = {key.strip().lower(): value.strip() for key, value in (line.split('=', 1) for line in path.read_text().splitlines() if '=' in line)}
+    return dict(filter_type=spec['filtertype'].title(), fs=float(spec['fs']),
+                f1=float(spec.get('fc', spec.get('f1'))),
+                f2=float(spec['f2']) if 'f2' in spec else None,
+                stop_attenuation=float(spec['stopbandattenuation']),
+                transition=float(spec['transitionband']))
+
+
+def run_fir_tests():
+    def run_case(number, expected_file, method, name):
+        folder = FIR_DIR / f'Testcase {number}'
+        spec = _fir_spec(folder / 'Filter Specifications.txt')
+        h = design_fir(**spec)
+        if method == 'Coefficients':
+            result = _compare_fixture(name, h, folder / expected_file)
+            symmetric = h.n_samples % 2 == 1 and np.array_equal(h.samples, h.samples[::-1]) and np.array_equal(h.indices, -h.indices[::-1])
+            result['passed'] = result['passed'] and symmetric
+            result['message'] += f' Odd length and symmetry: {"OK" if symmetric else "FAILED"}.'
+            return result
+        source = _fixture_signal(folder / 'ecg400.txt')
+        source.fs = spec['fs']
+        actual = direct_filtering(source, h) if method == 'Direct' else fast_filtering(source, h, spec['fs'])
+        return _compare_fixture(name, actual, folder / expected_file, source, h)
+
+    results = []
+    files = [('Low Pass', 'LPFCoefficients.txt', 'ecg_low_pass_filtered.txt'),
+             ('High Pass', 'HPFCoefficients.txt', 'ecg_high_pass_filtered.txt'),
+             ('Band Pass', 'BPFCoefficients.txt', 'ecg_band_pass_filtered.txt'),
+             ('Band Stop', 'BSFCoefficients.txt', 'ecg_band_stop_filtered.txt')]
+    for i, (kind, coefficients, filtered) in enumerate(files):
+        for number, expected, method in ((2*i+1, coefficients, 'Coefficients'), (2*i+2, filtered, 'Direct'), (2*i+2, filtered, 'Frequency Domain')):
+            name = f'FIR - Testcase {number} ({kind}, {method})'
+            results.append(_run_case(name, lambda: run_case(number, expected, method, name)))
+    return results
+
+
+def run_all_lab_tests(lab='all'):
+    suites = {'lab1': run_lab1_tests, 'lab3': run_lab3_tests,
+              'lab5': run_lab5_tests, 'lab6': run_lab6_tests,
+              'correlation': run_correlation_tests, 'fir': run_fir_tests}
+    if lab == 'lab7':
+        lab = 'correlation'
+    elif lab == 'lab8':
+        lab = 'fir'
+    if lab == 'all':
+        return [result for run in suites.values() for result in run()]
+    if lab not in suites:
+        return _error('Unknown suite', lab)
+    return suites[lab]()
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('suite', nargs='?', default='all', choices=['all', 'lab1', 'lab3', 'lab5', 'lab6', 'lab7', 'lab8', 'correlation', 'fir'])
+    results = run_all_lab_tests(parser.parse_args().suite)
+    for result in results:
+        print(f'[{"PASS" if result["passed"] else "FAIL"}] {result["name"]}: {result["message"]}')
+    print(f'{sum(result["passed"] for result in results)}/{len(results)} passed')
+    raise SystemExit(0 if all(result['passed'] for result in results) else 1)

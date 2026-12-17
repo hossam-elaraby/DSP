@@ -1113,7 +1113,7 @@
 #             vis = []
 #             if s1:
 #                 vis.append(s1)
-#             if s2 and "Signal2" in data["name"]:
+#             if s2 and ("Signal2" in data["name"] or data["name"].startswith(("Correlation -", "FIR -"))):
 #                 vis.append(s2)
 
 #             self.test_canvas.plot_signals(vis, res_sig, show_result=(res_sig is not None))
@@ -1132,7 +1132,7 @@
 #             self.signals = []
 #             if s1:
 #                 self.signals.append(s1.copy())
-#             if s2 and "Signal2" in data["name"]:
+#             if s2 and ("Signal2" in data["name"] or data["name"].startswith(("Correlation -", "FIR -"))):
 #                 self.signals.append(s2.copy())
 
 #             if res_sig and hasattr(res_sig, "quantization_data"):
@@ -1823,6 +1823,7 @@ from algorithm import (
     generate_signal, continuous_curve
 )
 from algorithm.convolution import ALGORITHM as CONVOLUTION_ALGO
+from algorithm.correlation import read_template
 from algorithm.sharpening import FIRST_DERIVATIVE_ALGO, SECOND_DERIVATIVE_ALGO
 from algorithm.moving_average import ALGORITHM as MOVING_AVG_ALGO
 from algorithm.fourier import (
@@ -2853,6 +2854,11 @@ class DSPMainWindow(QMainWindow):
         res_btn_layout.addWidget(self.btn_clear_result)
         layout.addLayout(res_btn_layout)
 
+        self.btn_save_coefficients = QPushButton("Save FIR Coefficients (.txt)")
+        self.btn_save_coefficients.clicked.connect(self._on_save_coefficients_clicked)
+        self.btn_save_coefficients.setEnabled(False)
+        layout.addWidget(self.btn_save_coefficients)
+
         self.lbl_status_badge = QLabel("Ready.")
         self.lbl_status_badge.setObjectName("StatusBadge")
         layout.addWidget(self.lbl_status_badge)
@@ -2883,7 +2889,7 @@ class DSPMainWindow(QMainWindow):
 
         self.combo_test_suite = QComboBox()
         self.combo_test_suite.addItems(
-            ["All Labs (Labs 1,3,5 & 6)", "Lab 1", "Lab 3", "Lab 5", "Lab 6"]
+            ["All Labs", "Lab 1", "Lab 3", "Lab 5", "Lab 6", "Correlation", "FIR Filtering"]
         )
         suite_row.addWidget(self.combo_test_suite)
         left_layout.addLayout(suite_row)
@@ -2945,6 +2951,10 @@ class DSPMainWindow(QMainWindow):
             suite = "lab5"
         elif "Lab 6" in sel and "All" not in sel:
             suite = "lab6"
+        elif sel == "Correlation":
+            suite = "correlation"
+        elif sel == "FIR Filtering":
+            suite = "fir"
         else:
             suite = "all"
 
@@ -2990,7 +3000,7 @@ class DSPMainWindow(QMainWindow):
             vis = []
             if s1:
                 vis.append(s1)
-            if s2 and "Signal2" in data["name"]:
+            if s2 and ("Signal2" in data["name"] or data["name"].startswith(("Correlation -", "FIR -"))):
                 vis.append(s2)
 
             self.test_canvas.plot_signals(vis, res_sig, show_result=(res_sig is not None))
@@ -3009,7 +3019,7 @@ class DSPMainWindow(QMainWindow):
             self.signals = []
             if s1:
                 self.signals.append(s1.copy())
-            if s2 and "Signal2" in data["name"]:
+            if s2 and ("Signal2" in data["name"] or data["name"].startswith(("Correlation -", "FIR -"))):
                 self.signals.append(s2.copy())
 
             if res_sig and hasattr(res_sig, "quantization_data"):
@@ -3108,10 +3118,11 @@ class DSPMainWindow(QMainWindow):
                     lo = param.min_value if param.min_value is not None else -10000.0
                     hi = param.max_value if param.max_value is not None else 10000.0
                     spin = QDoubleSpinBox()
+                    spin.setDecimals(6 if algo.name in ("FIR Filtering", "Time Delay") else 2)
                     spin.setRange(lo, hi)
                     spin.setValue(float(param.default_value))
                     spin.setSingleStep(param.step if param.step is not None else 0.5)
-                    spin.setFixedWidth(100)
+                    spin.setMinimumWidth(100)
                     row_l.addWidget(spin)
                     self.param_inputs[param.name] = spin
 
@@ -3140,6 +3151,11 @@ class DSPMainWindow(QMainWindow):
                     self.param_inputs[param.name] = chk
 
                 self.dynamic_params_layout.addWidget(row)
+            if algo.name == "FIR Filtering":
+                filter_type = self.param_inputs["filter_type"]
+                f2 = self.param_inputs["f2"]
+                filter_type.currentTextChanged.connect(lambda text: f2.setEnabled(text in ("Band Pass", "Band Stop")))
+                f2.setEnabled(filter_type.currentText() in ("Band Pass", "Band Stop"))
         else:
             self.dynamic_params_container.setVisible(False)
 
@@ -3377,6 +3393,7 @@ class DSPMainWindow(QMainWindow):
 
         has_result = (self.result_signal is not None)
         self.btn_save_result.setEnabled(has_result)
+        self.btn_save_coefficients.setEnabled(has_result and hasattr(self.result_signal, "filter_coefficients"))
         self.btn_clear_result.setEnabled(has_result)
         if hasattr(self, 'btn_add_error_sig'):
             active_sig = self._get_active_signal()
@@ -3474,6 +3491,23 @@ class DSPMainWindow(QMainWindow):
             params = self._get_dynamic_param_values()
             sources: List[Signal] = []
 
+            if algo.category == "classification":
+                target_sig = self._get_active_signal()
+                if not target_sig:
+                    QMessageBox.warning(self, "No Target Signal", "Please select the signal to classify.")
+                    return
+                class_a = QFileDialog.getExistingDirectory(self, "Select Class A folder")
+                if not class_a:
+                    return
+                class_b = QFileDialog.getExistingDirectory(self, "Select Class B folder")
+                if not class_b:
+                    return
+                label, score_a, score_b = algo.run_func(target_sig, class_a, class_b)
+                message = f"{target_sig.name}: {label}\nClass A average maximum: {score_a:.6f}\nClass B average maximum: {score_b:.6f}"
+                self.lbl_status_badge.setText(message)
+                QMessageBox.information(self, "Classification Result", message)
+                return
+
             if algo.category in ("conversion", "quantization"):
                 target_sig = self._get_active_signal()
                 if not target_sig:
@@ -3555,7 +3589,8 @@ class DSPMainWindow(QMainWindow):
             # signal has the same sampling frequency.
             if (self.result_signal is not None and sources
                     and all(s.fs for s in sources)
-                    and len({s.fs for s in sources}) == 1):
+                    and len({s.fs for s in sources}) == 1
+                    and algo.name not in ("FIR Filtering", "Direct Correlation", "Time Delay")):
                 self.result_signal.fs = sources[0].fs
 
             self.show_result = True
@@ -3570,6 +3605,16 @@ class DSPMainWindow(QMainWindow):
                     f"(starts at n={int(self.result_signal.indices[0])})."
                 )
             self._update_views()
+            if algo.name == "Time Delay":
+                result = self.result_signal
+                self.lbl_status_badge.setText(f"Peak lag: {result.peak_index}; delay: {result.delay_samples} samples ({result.delay_seconds:.9g} s)")
+            elif algo.name == "FIR Filtering":
+                result = self.result_signal
+                coeff = result.filter_coefficients
+                message = f"{coeff.window.title()} window | N={coeff.n_samples}"
+                if result.filter_difference is not None:
+                    message += f" | Direct / DFT max difference: {result.filter_difference:.3g}"
+                self.lbl_status_badge.setText(message + " | Save coefficients using the button.")
 
         except Exception as e:
             QMessageBox.critical(self, "Operation Error", str(e))
@@ -3677,7 +3722,12 @@ class DSPMainWindow(QMainWindow):
                 sig_name = f"{base_name} ({counter})"
                 counter += 1
 
-            sig = read_signal_from_file(file_path, default_name=sig_name, default_alias=default_alias)
+            try:
+                sig = read_signal_from_file(file_path, default_name=sig_name, default_alias=default_alias)
+            except ValueError:
+                sig = read_template(file_path)
+                sig.name = sig_name
+                sig.alias = default_alias
             self.signals.append(sig)
             self.active_signal_name = sig.name
 
@@ -3732,6 +3782,17 @@ class DSPMainWindow(QMainWindow):
         self.active_signal_name = self.signals[0].name if self.signals else None
         self._rebuild_signals_ui()
         self._update_views()
+
+    def _on_save_coefficients_clicked(self):
+        if self.result_signal is None or not hasattr(self.result_signal, "filter_coefficients"):
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save FIR Coefficients", "filter_coefficients.txt", "Text Files (*.txt);;All Files (*)")
+        if path:
+            try:
+                write_signal_to_file(self.result_signal.filter_coefficients, path)
+                self.lbl_status_badge.setText(f"Coefficients saved to {os.path.basename(path)}.")
+            except Exception as e:
+                QMessageBox.critical(self, "Save Error", str(e))
 
     def _on_save_result_clicked(self):
         if self.result_signal is None:

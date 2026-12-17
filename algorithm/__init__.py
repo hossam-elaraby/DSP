@@ -7,6 +7,9 @@ from algorithm.folding import fold_signal, ALGORITHM as FOLDING_ALGO
 from algorithm.quantization import quantize_signal, quantize_samples, ALGORITHM as QUANTIZATION_ALGO
 from algorithm.generation import generate_signal, continuous_curve 
 
+from algorithm.filtering import ALGORITHM as FILTERING_ALGO, design_fir, filter_signal
+from algorithm.correlation import CORRELATION_ALGO, TIME_DELAY_ALGO, CLASSIFICATION_ALGO, direct_correlation, time_delay, classify_signal
+
 def get_registered_algorithms():
     return [
         MULTIPLICATION_ALGO,
@@ -15,6 +18,10 @@ def get_registered_algorithms():
         ADDITION_ALGO,
         SUBTRACTION_ALGO,
         QUANTIZATION_ALGO,
+        FILTERING_ALGO,
+        CORRELATION_ALGO,
+        TIME_DELAY_ALGO,
+        CLASSIFICATION_ALGO,
     ]
 
 
@@ -30,6 +37,11 @@ __all__ = [
     "quantize_samples",
     "get_registered_algorithms",
     "generate_signal",
-    "continuous_curve"
+    "continuous_curve",
+    "design_fir",
+    "filter_signal",
+    "direct_correlation",
+    "time_delay",
+    "classify_signal"
 ]
 

@@ -1,0 +1,83 @@
+import math
+from pathlib import Path
+
+import numpy as np
+
+from algorithm.base import AlgorithmParam, DSPAlgorithm
+from signal_model import Signal
+
+
+def direct_correlation(a, b, normalized=True):
+    if not a.n_samples or not b.n_samples:
+        raise ValueError('Both signals must contain samples.')
+    N = max(a.n_samples, b.n_samples)
+    x = np.pad(a.samples, (0, N - a.n_samples))
+    y = np.pad(b.samples, (0, N - b.n_samples))
+    values = [sum(x[n] * y[(n + lag) % N] for n in range(N)) / N for lag in range(N)]
+    if normalized:
+        scale = math.sqrt(sum(x * x) * sum(y * y)) / N
+        if scale == 0:
+            raise ValueError('Normalized correlation requires nonzero signal energy.')
+        values = [value / scale for value in values]
+    return Signal(range(N), values, name='Correlation', alias='CR')
+
+
+def time_delay(a, b, fs=100):
+    if fs <= 0:
+        raise ValueError('Sampling frequency must be positive.')
+    result = direct_correlation(a, b)
+    peak = int(np.argmax(result.samples))
+    signed_lag = peak if peak <= result.n_samples // 2 else peak - result.n_samples
+    signed_lag += b.min_index - a.min_index
+    result.name = 'Time Delay Correlation'
+    result.delay_samples = peak
+    result.delay_seconds = peak / fs
+    result.signed_delay_samples = signed_lag
+    result.signed_delay_seconds = signed_lag / fs
+    result.peak_index = peak
+    return result
+
+
+def read_template(path):
+    rows = [line.replace(',', ' ').split() for line in Path(path).read_text(encoding='utf-8-sig').splitlines() if line.strip()]
+    if len(rows) >= 4 and all(len(row) == 1 for row in rows[:3]) and all(len(row) == 2 for row in rows[3:]):
+        rows = rows[3:]
+    if all(len(row) == 1 for row in rows):
+        return Signal(range(len(rows)), [float(row[0]) for row in rows], name=Path(path).stem)
+    return Signal([int(float(row[0])) for row in rows], [float(row[1]) for row in rows], name=Path(path).stem)
+
+
+def class_score(signal, templates):
+    return sum(float(np.max(direct_correlation(signal, template).samples)) for template in templates) / len(templates)
+
+
+def classify_signal(signal, class_a, class_b):
+    a = class_score(signal, class_a)
+    b = class_score(signal, class_b)
+    return ('Class A' if a > b else 'Class B' if b > a else 'Tie'), a, b
+
+
+def load_class(folder):
+    files = sorted(path for path in Path(folder).iterdir() if path.is_file() and path.suffix.lower() == '.txt')
+    if not files:
+        raise ValueError('The class folder must contain .txt signals.')
+    return [read_template(path) for path in files]
+
+
+def classify_from_folders(signal, class_a_folder, class_b_folder):
+    return classify_signal(signal, load_class(class_a_folder), load_class(class_b_folder))
+
+
+CORRELATION_ALGO = DSPAlgorithm(
+    name='Direct Correlation', category='two_signals', run_func=direct_correlation,
+    params=[AlgorithmParam('normalized', 'Normalized', 'bool', True)]
+)
+
+TIME_DELAY_ALGO = DSPAlgorithm(
+    name='Time Delay', category='two_signals', run_func=time_delay,
+    params=[AlgorithmParam('fs', 'Sampling frequency (Hz)', 'float', 100, min_value=0.000001, max_value=1000000000)]
+)
+
+CLASSIFICATION_ALGO = DSPAlgorithm(
+    name='Signal Classification', category='classification', run_func=classify_from_folders
+)
