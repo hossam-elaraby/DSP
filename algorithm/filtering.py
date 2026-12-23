@@ -51,6 +51,7 @@ def ideal_response(filter_type, n, f1, f2=None):
 def design_fir(filter_type, fs, f1, stop_attenuation, transition, f2=None):
     df = transition / fs
     f1 /= fs
+    band = filter_type in ('Band Pass', 'Band Stop')
     if band:
         f2 /= fs
     half = df / 2
@@ -64,8 +65,6 @@ def design_fir(filter_type, fs, f1, stop_attenuation, transition, f2=None):
     else:
         f1 += half
         f2 -= half
-    if not 0 < f1 < 0.5 or (band and not f1 < f2 < 0.5):
-        raise ValueError('Adjusted cutoffs must be ordered and between zero and Nyquist.')
     window, N = choose_window(stop_attenuation, df)
     M = (N - 1) // 2
     positive = [ideal_response(filter_type, n, f1, f2) * window_value(window, n, N) for n in range(M + 1)]
