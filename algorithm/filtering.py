@@ -17,8 +17,6 @@ def choose_window(stop_attenuation, transition_band):
         window, factor = 'hamming', 3.3
     elif stop_attenuation <= 74:
         window, factor = 'blackman', 5.5
-    else:
-        raise ValueError('Stopband attenuation must not exceed 74 dB.')
     N = math.ceil(factor / transition_band)
     if N % 2 == 0:
         N += 1
@@ -51,17 +49,9 @@ def ideal_response(filter_type, n, f1, f2=None):
 
 
 def design_fir(filter_type, fs, f1, stop_attenuation, transition, f2=None):
-    if filter_type not in ('Low Pass', 'High Pass', 'Band Pass', 'Band Stop'):
-        raise ValueError('Unknown filter type.')
-    if fs <= 0 or not 0 < transition < fs / 2 or not 0 < stop_attenuation <= 74:
-        raise ValueError('Enter positive Fs, attenuation (up to 74 dB), and transition bandwidth below Nyquist.')
-    if not 0 < f1 < fs / 2:
-        raise ValueError('First cutoff must be between zero and Nyquist.')
-    band = filter_type in ('Band Pass', 'Band Stop')
-    if band and (f2 is None or not f1 < f2 < fs / 2):
-        raise ValueError('Band filters require 0 < f1 < f2 < Fs/2.')
     df = transition / fs
     f1 /= fs
+    band = filter_type in ('Band Pass', 'Band Stop')
     if band:
         f2 /= fs
     half = df / 2
@@ -75,8 +65,6 @@ def design_fir(filter_type, fs, f1, stop_attenuation, transition, f2=None):
     else:
         f1 += half
         f2 -= half
-    if not 0 < f1 < 0.5 or (band and not f1 < f2 < 0.5):
-        raise ValueError('Adjusted cutoffs must be ordered and between zero and Nyquist.')
     window, N = choose_window(stop_attenuation, df)
     M = (N - 1) // 2
     positive = [ideal_response(filter_type, n, f1, f2) * window_value(window, n, N) for n in range(M + 1)]
@@ -112,8 +100,6 @@ def fast_filtering(signal, coefficients, fs):
 
 
 def filter_signal(signal, filter_type='Low Pass', fs=8000, f1=1500, stop_attenuation=50, transition=500, f2=2500, method='Both'):
-    if signal.n_samples == 0:
-        raise ValueError('Input signal is empty.')
     coefficients = design_fir(filter_type, fs, f1, stop_attenuation, transition, f2)
     direct = direct_filtering(signal, coefficients) if method in ('Direct', 'Both') else None
     fast = fast_filtering(signal, coefficients, fs) if method in ('Frequency Domain', 'Both') else None

@@ -16,15 +16,11 @@ def direct_correlation(a, b, normalized=True):
     values = [sum(x[n] * y[(n + lag) % N] for n in range(N)) / N for lag in range(N)]
     if normalized:
         scale = math.sqrt(sum(x * x) * sum(y * y)) / N
-        if scale == 0:
-            raise ValueError('Normalized correlation requires nonzero signal energy.')
         values = [value / scale for value in values]
     return Signal(range(N), values, name='Correlation', alias='CR')
 
 
 def time_delay(a, b, fs=100):
-    if fs <= 0:
-        raise ValueError('Sampling frequency must be positive.')
     result = direct_correlation(a, b)
     peak = int(np.argmax(result.samples))
     signed_lag = peak if peak <= result.n_samples // 2 else peak - result.n_samples
