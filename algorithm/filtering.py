@@ -105,6 +105,8 @@ def fast_filtering(signal, coefficients, fs):
 
 
 def filter_signal(signal, filter_type='Low Pass', fs=8000, f1=1500, stop_attenuation=50, transition=500, f2=2500, method='Both'):
+    if(signal.fs != None and signal.fs != fs):
+        fs = signal.fs
     coefficients = design_fir(filter_type, fs, f1, stop_attenuation, transition, f2)
     direct = direct_filtering(signal, coefficients) if method in ('Direct', 'Both') else None
     fast = fast_filtering(signal, coefficients, fs) if method in ('Frequency Domain', 'Both') else None
