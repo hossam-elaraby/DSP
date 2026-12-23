@@ -104,12 +104,12 @@ def fast_filtering(signal, coefficients, fs):
     return compute_idft(Y, name='FIR Filtered (Frequency Domain)', alias='F')
 
 
-def filter_signal(signal, filter_type='Low Pass', fs=8000, f1=1500, stop_attenuation=50, transition=500, f2=2500, method='Both'):
+def filter_signal(signal, filter_type='Low Pass', fs=8000, f1=1500, stop_attenuation=50, transition=500, f2=2500, method='Direct'):
     if(signal.fs != None and signal.fs != fs):
         fs = signal.fs
     coefficients = design_fir(filter_type, fs, f1, stop_attenuation, transition, f2)
-    direct = direct_filtering(signal, coefficients) if method in ('Direct', 'Both') else None
-    fast = fast_filtering(signal, coefficients, fs) if method in ('Frequency Domain', 'Both') else None
+    direct = direct_filtering(signal, coefficients) if method =='Direct' else None
+    fast = fast_filtering(signal, coefficients, fs) if method == 'Frequency Domain' else None
     result = direct if direct is not None else fast
     result.name = f'{filter_type} Filtered ({method})'
     result.alias = 'F'
