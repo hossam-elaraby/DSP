@@ -6,9 +6,9 @@ import numpy as np
 from algorithm.base import AlgorithmParam, DSPAlgorithm
 from signal_model import Signal
 
-
+# Computes the periodic correlation of two signals
+#3nd koll shift mulitply elsignals and sum them up then divide by N (length of elsignal)
 def _periodic_correlation(x, y, normalized):
-    """Shared calculation for two equal-length sample arrays."""
     N = len(x)
     values = [sum(x[n] * y[(n + lag) % N] for n in range(N)) / N for lag in range(N)]
     if normalized:
@@ -17,33 +17,35 @@ def _periodic_correlation(x, y, normalized):
     return values
 
 
+ 
+
 def cross_correlation(a, b, normalized=True, periodic=True):
-    """Periodic: N = max(len(a), len(b)). Non-periodic: N = len(a) + len(b) - 1."""
+     #validates elsignals
     if not a.n_samples or not b.n_samples:
         raise ValueError('Both signals must contain samples.')
+    #pads them with zeros 3lshan yeb2a 3ndhom same length
     if periodic:
         N = max(a.n_samples, b.n_samples)
     else:
         N = a.n_samples + b.n_samples - 1
     x = np.pad(a.samples, (0, N - a.n_samples))
     y = np.pad(b.samples, (0, N - b.n_samples))
+     #computes corr and returns a signal with the correlation values and the indices
     values = _periodic_correlation(x, y, normalized)
     return Signal(range(N), values, name='Correlation', alias='CR')
 
 
 def auto_correlation(a, normalized=True, periodic=True):
-    """Correlation of a signal with itself."""
     result = cross_correlation(a, a, normalized, periodic)
     result.name = 'Auto Correlation'
     result.alias = 'AC'
     return result
 
-
-# Old name kept so existing imports and tests still work
 direct_correlation = cross_correlation
 
-
+#beygeeb elshift where signals are most similar
 def time_delay(a, b, fs=100, periodic=True):
+    # computes correlation and finds the peak index
     result = cross_correlation(a, b, periodic=periodic)
     peak = int(np.argmax(result.samples))
     if periodic:

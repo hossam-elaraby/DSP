@@ -563,12 +563,37 @@ def _run_case(name, func):
 
 def run_correlation_tests():
     def correlation_case():
+        name = 'Correlation - Direct normalized'
         folder = CORRELATION_DIR / 'Point1 Correlation'
+
         a = _fixture_signal(folder / 'Corr_input signal1.txt', 'X')
         b = _fixture_signal(folder / 'Corr_input signal2.txt', 'Y')
         result = direct_correlation(a, b)
-        return _compare_fixture('Correlation - Direct normalized', result, folder / 'CorrOutput.txt', a, b)
+        expected_path = folder / 'CorrOutput.txt'
 
+        # Check the length before calling the supplied comparison script.
+        expected = _fixture_signal(expected_path, 'E')
+        if result.n_samples != expected.n_samples:
+            message = f'Length mismatch: {result.n_samples} vs {expected.n_samples}'
+            return _test_result(name, False, message, result, a, b)
+
+        spec = importlib.util.spec_from_file_location(
+            'lab7_compare', folder / 'CompareSignal.py'
+        )
+        compare_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(compare_module)
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            compare_module.Compare_Signals(
+                str(expected_path),
+                result.indices.tolist(),
+                result.samples.tolist(),
+            )
+
+        message = output.getvalue().strip()
+        passed = 'Correlation Test case passed successfully' in message.splitlines()
+        return _test_result(name, passed, message, result, a, b)
     def delay_case():
         folder = CORRELATION_DIR / 'Point2 Time analysis'
         a = _fixture_signal(folder / 'TD_input signal1.txt', 'X')

@@ -3387,6 +3387,11 @@ class DSPMainWindow(QMainWindow):
     def _update_views(self):
         visible_signals = self._get_visible_signals()
         effective_result = self.result_signal if (self.result_signal is not None and self.show_result) else None
+        fast = getattr(effective_result, "fast_result", None)
+        if fast is not None and getattr(effective_result, "direct_result", None) is not None:
+         fast.name, fast.alias = "DFT method", "F2"
+         fast.fs = effective_result.fs
+         visible_signals = visible_signals + [fast]
 
         self.canvas.plot_signals(visible_signals, effective_result, show_result=self.show_result)
         self._update_details_table()
@@ -3612,8 +3617,6 @@ class DSPMainWindow(QMainWindow):
                 result = self.result_signal
                 coeff = result.filter_coefficients
                 message = f"{coeff.window.title()} window | N={coeff.n_samples}"
-                if result.filter_difference is not None:
-                    message += f" | Direct / DFT max difference: {result.filter_difference:.3g}"
                 self.lbl_status_badge.setText(message + " | Save coefficients using the button.")
 
         except Exception as e:
