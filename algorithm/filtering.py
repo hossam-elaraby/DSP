@@ -130,6 +130,6 @@ ALGORITHM = DSPAlgorithm(
         AlgorithmParam('f2', 'f2 (Hz, band only)', 'float', 2500, min_value=0, max_value=1000000000),
         AlgorithmParam('stop_attenuation', 'Stop attenuation (dB)', 'float', 50, min_value=0.000001, max_value=74),
         AlgorithmParam('transition', 'Transition band (Hz)', 'float', 500, min_value=0.000001, max_value=1000000000),
-        AlgorithmParam('method', 'Method', 'choice', 'Both', options=['Direct', 'Frequency Domain', 'Both']),
+        AlgorithmParam('method', 'Method', 'choice', 'Both', options=['Direct', 'Frequency Domain']),
     ]
 )
