@@ -7,27 +7,55 @@ from algorithm.base import AlgorithmParam, DSPAlgorithm
 from signal_model import Signal
 
 
-def direct_correlation(a, b, normalized=True):
-    if not a.n_samples or not b.n_samples:
-        raise ValueError('Both signals must contain samples.')
-    N = max(a.n_samples, b.n_samples)
-    x = np.pad(a.samples, (0, N - a.n_samples))
-    y = np.pad(b.samples, (0, N - b.n_samples))
+def _periodic_correlation(x, y, normalized):
+    """Shared calculation for two equal-length sample arrays."""
+    N = len(x)
     values = [sum(x[n] * y[(n + lag) % N] for n in range(N)) / N for lag in range(N)]
     if normalized:
         scale = math.sqrt(sum(x * x) * sum(y * y)) / N
-        values = [value / scale for value in values]
+        values = [value / scale if scale else 0.0 for value in values]
+    return values
+
+
+def cross_correlation(a, b, normalized=True, periodic=True):
+    """Periodic: N = max(len(a), len(b)). Non-periodic: N = len(a) + len(b) - 1."""
+    if not a.n_samples or not b.n_samples:
+        raise ValueError('Both signals must contain samples.')
+    if periodic:
+        N = max(a.n_samples, b.n_samples)
+    else:
+        N = a.n_samples + b.n_samples - 1
+    x = np.pad(a.samples, (0, N - a.n_samples))
+    y = np.pad(b.samples, (0, N - b.n_samples))
+    values = _periodic_correlation(x, y, normalized)
     return Signal(range(N), values, name='Correlation', alias='CR')
 
 
-def time_delay(a, b, fs=100):
-    result = direct_correlation(a, b)
+def auto_correlation(a, normalized=True, periodic=True):
+    """Correlation of a signal with itself."""
+    result = cross_correlation(a, a, normalized, periodic)
+    result.name = 'Auto Correlation'
+    result.alias = 'AC'
+    return result
+
+
+# Old name kept so existing imports and tests still work
+direct_correlation = cross_correlation
+
+
+def time_delay(a, b, fs=100, periodic=True):
+    result = cross_correlation(a, b, periodic=periodic)
     peak = int(np.argmax(result.samples))
-    signed_lag = peak if peak <= result.n_samples // 2 else peak - result.n_samples
-    signed_lag += b.min_index - a.min_index
+    if periodic:
+        delay = peak
+        lag = peak if peak <= result.n_samples // 2 else peak - result.n_samples
+    else:
+        lag = peak if peak < b.n_samples else peak - result.n_samples
+        delay = lag
+    signed_lag = lag + b.min_index - a.min_index
     result.name = 'Time Delay Correlation'
-    result.delay_samples = peak
-    result.delay_seconds = peak / fs
+    result.delay_samples = delay
+    result.delay_seconds = delay / fs
     result.signed_delay_samples = signed_lag
     result.signed_delay_seconds = signed_lag / fs
     result.peak_index = peak
@@ -65,15 +93,33 @@ def classify_from_folders(signal, class_a_folder, class_b_folder):
 
 
 CORRELATION_ALGO = DSPAlgorithm(
-    name='Direct Correlation', category='two_signals', run_func=direct_correlation,
+    name='Direct Correlation',
+    category='two_signals',
+    run_func=direct_correlation,
     params=[AlgorithmParam('normalized', 'Normalized', 'bool', True)]
 )
 
+AUTO_CORRELATION_ALGO = DSPAlgorithm(
+    name='Auto Correlation',
+    category='single_signal',
+    run_func=auto_correlation,
+    params=[AlgorithmParam('normalized', 'Normalized', 'bool', True),AlgorithmParam('periodic', 'Periodic signal', 'bool', True)]
+)
+
 TIME_DELAY_ALGO = DSPAlgorithm(
-    name='Time Delay', category='two_signals', run_func=time_delay,
-    params=[AlgorithmParam('fs', 'Sampling frequency (Hz)', 'float', 100, min_value=0.000001, max_value=1000000000)]
+    name='Time Delay',
+    category='two_signals',
+    run_func=time_delay,
+    params=[
+        AlgorithmParam(
+            'fs', 'Sampling frequency (Hz)', 'float', 100,
+            min_value=0.000001, max_value=1000000000
+        )
+    ]
 )
 
 CLASSIFICATION_ALGO = DSPAlgorithm(
-    name='Signal Classification', category='classification', run_func=classify_from_folders
+    name='Signal Classification',
+    category='classification',
+    run_func=classify_from_folders
 )

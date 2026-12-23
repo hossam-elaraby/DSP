@@ -17,6 +17,8 @@ def choose_window(stop_attenuation, transition_band):
         window, factor = 'hamming', 3.3
     elif stop_attenuation <= 74:
         window, factor = 'blackman', 5.5
+    else:
+        raise ValueError('Stop attenuation must be at most 74 dB.')
     N = math.ceil(factor / transition_band)
     if N % 2 == 0:
         N += 1
@@ -65,6 +67,9 @@ def design_fir(filter_type, fs, f1, stop_attenuation, transition, f2=None):
     else:
         f1 += half
         f2 -= half
+    edges = (f1, f2) if band else (f1,)
+    if not all(0 < f < 0.5 for f in edges) or (band and f1 >= f2):
+        raise ValueError('Invalid cutoff frequencies for this fs and transition band.')
     window, N = choose_window(stop_attenuation, df)
     M = (N - 1) // 2
     positive = [ideal_response(filter_type, n, f1, f2) * window_value(window, n, N) for n in range(M + 1)]

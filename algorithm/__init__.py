@@ -8,7 +8,16 @@ from algorithm.quantization import quantize_signal, quantize_samples, ALGORITHM 
 from algorithm.generation import generate_signal, continuous_curve 
 
 from algorithm.filtering import ALGORITHM as FILTERING_ALGO, design_fir, filter_signal
-from algorithm.correlation import CORRELATION_ALGO, TIME_DELAY_ALGO, CLASSIFICATION_ALGO, direct_correlation, time_delay, classify_signal
+from algorithm.correlation import (
+    AUTO_CORRELATION_ALGO,
+    CORRELATION_ALGO,
+    TIME_DELAY_ALGO,
+    CLASSIFICATION_ALGO,
+    direct_correlation,
+    auto_correlation,
+    time_delay,
+    classify_signal
+)
 
 def get_registered_algorithms():
     return [
@@ -20,6 +29,7 @@ def get_registered_algorithms():
         QUANTIZATION_ALGO,
         FILTERING_ALGO,
         CORRELATION_ALGO,
+        AUTO_CORRELATION_ALGO,
         TIME_DELAY_ALGO,
         CLASSIFICATION_ALGO,
     ]
@@ -41,6 +51,7 @@ __all__ = [
     "design_fir",
     "filter_signal",
     "direct_correlation",
+    "auto_correlation",
     "time_delay",
     "classify_signal"
 ]

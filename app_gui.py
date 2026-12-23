@@ -3590,7 +3590,7 @@ class DSPMainWindow(QMainWindow):
             if (self.result_signal is not None and sources
                     and all(s.fs for s in sources)
                     and len({s.fs for s in sources}) == 1
-                    and algo.name not in ("FIR Filtering", "Direct Correlation", "Time Delay")):
+                    and algo.name not in ("FIR Filtering", "Direct Correlation", "Auto Correlation", "Time Delay")):
                 self.result_signal.fs = sources[0].fs
 
             self.show_result = True
